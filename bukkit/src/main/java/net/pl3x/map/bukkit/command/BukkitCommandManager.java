@@ -49,12 +49,26 @@ public class BukkitCommandManager implements CommandHandler {
                 SenderMapper.create(BukkitSender::create, Sender::getSender));
 
         if (getManager().hasCapability(CloudBukkitCapabilities.NATIVE_BRIGADIER)) {
-            getManager().registerBrigadier();
-            CloudBrigadierManager<Sender, ?> brigadier = getManager().brigadierManager();
-            if (brigadier != null) {
-                brigadier.setNativeNumberSuggestions(false);
-                brigadier.registerMapping(new TypeToken<WorldParser<Sender>>() {
-                }, builder -> builder.cloudSuggestions().toConstant(StringArgumentType.string()));
+            boolean brigadierRegistered = true;
+            try {
+                getManager().registerBrigadier();
+            } catch (ExceptionInInitializerError e) {
+                if (!isMissingLegacyArgumentTypeInfos(e)
+                        || !getManager().hasCapability(CloudBukkitCapabilities.ASYNCHRONOUS_COMPLETION)) {
+                    throw e;
+                }
+                plugin.getLogger().warning("Cloud Brigadier support is incompatible with this Paper version; "
+                        + "falling back to asynchronous command completions.");
+                getManager().registerAsynchronousCompletions();
+                brigadierRegistered = false;
+            }
+            if (brigadierRegistered) {
+                CloudBrigadierManager<Sender, ?> brigadier = getManager().brigadierManager();
+                if (brigadier != null) {
+                    brigadier.setNativeNumberSuggestions(false);
+                    brigadier.registerMapping(new TypeToken<WorldParser<Sender>>() {
+                    }, builder -> builder.cloudSuggestions().toConstant(StringArgumentType.string()));
+                }
             }
         } else if (getManager().hasCapability(CloudBukkitCapabilities.ASYNCHRONOUS_COMPLETION)) {
             getManager().registerAsynchronousCompletions();
@@ -65,6 +79,16 @@ public class BukkitCommandManager implements CommandHandler {
         this.root = buildRoot();
         getManager().command(getRoot());
         registerSubcommands();
+    }
+
+    private static boolean isMissingLegacyArgumentTypeInfos(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ClassNotFoundException
+                    && "net.minecraft.commands.synchronization.ArgumentTypeInfos".equals(cause.getMessage())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
